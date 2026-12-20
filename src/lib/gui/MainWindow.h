@@ -126,7 +126,7 @@ private:
   void connectSlots();
   void handleLogLine(const QString &line);
   void updateFingerprintButton();
-  void updateScreenName();
+  void updateComputerName();
   void saveSettings() const;
   void showConfigureServer(const QString &message);
   void showConfigureClient();
@@ -194,6 +194,7 @@ private:
   // Window Actions
   QAction *m_actionAbout = nullptr;
   QAction *m_actionMinimize = nullptr;
+  QAction *m_actionTrayMinimize = nullptr;
   QAction *m_actionQuit = nullptr;
   QAction *m_actionTrayQuit = nullptr;
   QAction *m_actionRestore = nullptr;

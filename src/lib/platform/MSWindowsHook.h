@@ -46,6 +46,8 @@ enum EHookMode
 class MSWindowsHook
 {
 public:
+  static constexpr int kVirtualKeyCount = 256;
+
   MSWindowsHook() = default;
   ~MSWindowsHook();
 
@@ -61,6 +63,9 @@ public:
   void setZone(int32_t x, int32_t y, int32_t w, int32_t h, int32_t jumpZoneSize);
 
   void setMode(EHookMode mode);
+
+  //! Copy the hook's physical key state; false until it has observed an event.
+  static bool getPhysicalKeyState(BYTE keys[kVirtualKeyCount]);
 
   static EHookResult install();
 

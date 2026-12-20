@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: (C) 2024 - 2025 Deskflow Developers
+# SPDX-FileCopyrightText: (C) 2024 - 2026 Deskflow Developers
 # SPDX-FileCopyrightText: (C) 2024 Symless Ltd
 # SPDX-License-Identifier: MIT
 
@@ -88,20 +88,8 @@ macro(configure_unix_libs)
       ${lib_Foundation} ${lib_Carbon} ${lib_UserNotifications}
     )
   else()
-
     if (BUILD_X11_SUPPORT)
       configure_xorg_libs()
-    endif()
-
-    include(FindPkgConfig)
-    find_package(PkgConfig)
-    if(PKG_CONFIG_FOUND)
-      pkg_check_modules(LIBXKBCOMMON REQUIRED xkbcommon)
-      include_directories(${LIBXKBCOMMON_INCLUDE_DIRS})
-      
-      message(STATUS "xkbcommon version: ${LIBXKBCOMMON_VERSION}")
-    else()
-      message(WARNING "pkg-config not found, skipping wayland libraries")
     endif()
   endif()
 endmacro()
