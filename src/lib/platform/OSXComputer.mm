@@ -706,6 +706,11 @@ void OSXComputer::hideCursor()
   m_cursorHidden = true;
 }
 
+static constexpr uint64_t kNativeCursorGraceNs = 40'000'000; // 40ms
+static constexpr CFTimeInterval kNativeCursorGraceSec = 0.04;
+// Keep the reusable CFRunLoopTimer dormant (far future) without invalidating it.
+static constexpr CFTimeInterval kIdleTimerDormantSec = 1.0e10;
+
 void OSXComputer::enable()
 {
   // watch the clipboard
@@ -734,13 +739,12 @@ void OSXComputer::enable()
     // there may be a better way to do this, but we register an event handler even if we're
     // not on the primary display (acting as a client). This way, if a local event comes in
     // (either keyboard or mouse), we can make sure to show the cursor if we've hidden it.
+    // secondary event tap created below; cursor idle hide uses a CFRunLoopTimer
+    // attached to m_eventTapRunLoop so it has zero wakeups when idle.
     m_eventTapPort = CGEventTapCreate(
         kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault, kCGEventMaskForAllEvents,
         handleCGInputEventSecondary, this
     );
-
-    m_cursorIdleTimer = m_events->newTimer(0.01, nullptr);
-    m_events->addHandler(EventTypes::Timer, m_cursorIdleTimer, [this](const auto &) { checkNativeCursorIdle(); });
   }
 
   if (m_eventTapPort) {
@@ -753,8 +757,24 @@ void OSXComputer::enable()
       m_eventTapThread = std::thread([this, sem]() {
         m_eventTapRunLoop = CFRunLoopGetCurrent();
         CFRunLoopAddSource(m_eventTapRunLoop, m_eventTapRLSR, kCFRunLoopDefaultMode);
+        if (!m_isPrimary) {
+          CFRunLoopTimerContext ctx = {0, this, nullptr, nullptr, nullptr};
+          m_cursorIdleTimer = CFRunLoopTimerCreate(
+              kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + kIdleTimerDormantSec, kIdleTimerDormantSec, 0, 0,
+              handleCursorIdleTimer, &ctx
+          );
+          if (m_cursorIdleTimer) {
+            CFRunLoopAddTimer(m_eventTapRunLoop, m_cursorIdleTimer, kCFRunLoopDefaultMode);
+          }
+        }
         dispatch_semaphore_signal(sem);
         CFRunLoopRun();
+        if (m_cursorIdleTimer) {
+          CFRunLoopRemoveTimer(CFRunLoopGetCurrent(), m_cursorIdleTimer, kCFRunLoopDefaultMode);
+          CFRunLoopTimerInvalidate(m_cursorIdleTimer);
+          CFRelease(m_cursorIdleTimer);
+          m_cursorIdleTimer = nullptr;
+        }
         CFRunLoopRemoveSource(CFRunLoopGetCurrent(), m_eventTapRLSR, kCFRunLoopDefaultMode);
         m_eventTapRunLoop = nullptr;
       });
@@ -804,12 +824,6 @@ void OSXComputer::disable()
     m_events->removeHandler(EventTypes::Timer, m_axTimer);
     m_events->deleteTimer(m_axTimer);
     m_axTimer = nullptr;
-  }
-
-  if (m_cursorIdleTimer != nullptr) {
-    m_events->removeHandler(EventTypes::Timer, m_cursorIdleTimer);
-    m_events->deleteTimer(m_cursorIdleTimer);
-    m_cursorIdleTimer = nullptr;
   }
 
   m_isOnComputer = m_isPrimary;
@@ -1687,10 +1701,9 @@ bool OSXComputer::HotKeyItem::operator<(const HotKeyItem &x) const
   return (m_keycode < x.m_keycode || (m_keycode == x.m_keycode && m_mask < x.m_mask));
 }
 
-static constexpr uint64_t kNativeCursorGraceNs = 40'000'000; // 40ms
-
 // Off-screen only: show cursor on local hardware input, re-hide after
-// kNativeCursorGraceNs idle. Never runs when focused (enter/leave own it).
+// kNativeCursorGraceNs idle via a reusable CFRunLoopTimer on m_eventTapRunLoop.
+// Never runs when focused (enter/leave own it).
 CGEventRef
 OSXComputer::handleCGInputEventSecondary(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon)
 {
@@ -1728,21 +1741,41 @@ OSXComputer::handleCGInputEventSecondary(CGEventTapProxy proxy, CGEventType type
       LOG_DEBUG("show cursor on secondary, local input detected, type=%d", type);
       computer->showCursor();
     }
+    if (computer->m_cursorIdleTimer) {
+      CFRunLoopTimerSetNextFireDate(computer->m_cursorIdleTimer, CFAbsoluteTimeGetCurrent() + kNativeCursorGraceSec);
+    }
   }
 
   return event;
 }
 
+void OSXComputer::handleCursorIdleTimer(CFRunLoopTimerRef, void *info)
+{
+  static_cast<OSXComputer *>(info)->checkNativeCursorIdle();
+}
+
 void OSXComputer::checkNativeCursorIdle()
 {
   if (m_isOnComputer || m_cursorHidden) {
+    if (m_cursorIdleTimer) {
+      CFRunLoopTimerSetNextFireDate(m_cursorIdleTimer, CFAbsoluteTimeGetCurrent() + kIdleTimerDormantSec);
+    }
     return;
   }
 
   uint64_t idleNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - m_lastNativeCursorEventTime;
-  if (idleNs > kNativeCursorGraceNs) {
-    LOG_DEBUG("hide cursor on secondary, local input idle");
-    hideCursor();
+  if (idleNs < kNativeCursorGraceNs) {
+    if (m_cursorIdleTimer) {
+      CFTimeInterval remainingSec = static_cast<CFTimeInterval>(kNativeCursorGraceNs - idleNs) / 1.0e9;
+      CFRunLoopTimerSetNextFireDate(m_cursorIdleTimer, CFAbsoluteTimeGetCurrent() + remainingSec);
+    }
+    return;
+  }
+
+  LOG_DEBUG("hide cursor on secondary, local input idle");
+  hideCursor();
+  if (m_cursorIdleTimer) {
+    CFRunLoopTimerSetNextFireDate(m_cursorIdleTimer, CFAbsoluteTimeGetCurrent() + kIdleTimerDormantSec);
   }
 }
 

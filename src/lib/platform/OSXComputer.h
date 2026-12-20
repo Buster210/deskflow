@@ -132,6 +132,7 @@ private:
   void showCursor();
   void hideCursor();
 
+  static void handleCursorIdleTimer(CFRunLoopTimerRef timer, void *info);
   void checkNativeCursorIdle();
 
   // map deskflow mouse button to mac buttons
@@ -275,7 +276,8 @@ private:
 
   EventQueueTimer *m_axTimer;
 
-  EventQueueTimer *m_cursorIdleTimer = nullptr;
+  // One-shot/reusable timer attached to m_eventTapRunLoop (zero wakeups when idle).
+  CFRunLoopTimerRef m_cursorIdleTimer = nullptr;
   // window object that gets user input events when the server
   // has focus.
   WindowRef m_hiddenWindow;
